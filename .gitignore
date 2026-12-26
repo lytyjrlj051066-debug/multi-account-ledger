@@ -1,0 +1,13 @@
+# Publish only the reviewed static frontend and repository documentation.
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/index.html
+!/style.css
+!/logo.svg
+!/js/
+!/js/app.js
+!/js/bills.js
+!/js/ledger.js
+!/js/storage.js
