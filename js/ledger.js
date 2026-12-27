@@ -39,10 +39,52 @@ const Book = (() => {
   const check=(s,what)=>requireOk(s,'账本格式有误，请检查'+what+'。');
   const order = (a,b)=>(a.at<b.at?-1:a.at>b.at?1:0)||((a.order||0)-(b.order||0))||(a.id<b.id?-1:a.id>b.id?1:0);
   const get=(list,key)=>list.find(e=>e.id===key);
-  function external(e){
-    return e.source && e.number?JSON.stringify([e.source,e.profile||'本人',e.number,e.type==='refund'?'refund':'main']):'';
+  const profileOf=e=>e.profile||'本人';
+  const sameProfile=(a,b)=>a.source===b.source&&profileOf(a)===profileOf(b);
+  const displayNumber=e=>e.tradeNo||e.number||e.orderNo||'';
+  const originalNumber=e=>e.orderNo||e.tradeNo||e.number||'';
+  // v1.0 used one ambiguous "number" for both order and refund identifiers.
+  // Keep its namespace intact. New rows store the two meanings separately.
+  function externalKeys(e){
+    if(!e.source)return [];
+    const key=(value,kind)=>JSON.stringify([e.source,profileOf(e),value,kind]);
+    const keys=[];
+    if(e.type==='refund'&&e.refundEvent===1){
+      if(e.refundNo)keys.push(key(e.refundNo,'refund-id'));
+    }else if(e.number)keys.push(key(e.number,e.type==='refund'?'refund':'main'));
+    // A corrected row must still match even if the parser inferred a different type.
+    for(const row of e.importRows||[])keys.push(key(row,'file-row'));
+    return keys;
   }
-  function sameBill(a,b){return a.amount===b.amount && (a.status||'')===(b.status||'') && a.type===b.type && (!a.account||!b.account||a.account===b.account);}
+  const external=e=>(e.number||e.refundEvent)?externalKeys(e)[0]||'':'';
+  function sameBill(a,b){
+    if(a.amount!==b.amount||(a.status||'')!==(b.status||'')||a.type!==b.type||
+      (a.account&&b.account&&a.account!==b.account))return false;
+    if(b.type!=='refund')return true;
+    return sameProfile(a,b)&&a.at===b.at&&['merchant','method'].every(k=>(a[k]||'')===(b[k]||''))&&
+      ['orderNo','tradeNo','refundNo'].every(k=>!b[k]||a[k]===b[k]);
+  }
+  function canRefund(expense,refund){
+    if(!expense||expense.type!=='expense'||expense.at>refund.at)return false;
+    if(!expense.source||!refund.source)return true;
+    if(!sameProfile(expense,refund))return false;
+    return !refund.orderNo||!expense.number||refund.orderNo===expense.number;
+  }
+  function suggestOrigin(d,refund){
+    const order=refund.orderNo||refund.tradeNo;
+    if(!order||!refund.source)return '';
+    const matching=d.entries.filter(r=>r.number===order&&sameProfile(r,refund)&&canRefund(r,refund));
+    return matching.length===1?matching[0].id:'';
+  }
+  function checkEvent(r){
+    if(r.refundEvent!==undefined||r.importRows!==undefined){
+      check(Array.isArray(r.importRows)&&r.importRows.length<=50000&&r.importRows.every(n=>typeof n==='string'&&/^[0-9a-f]{64}\.[1-9]\d{0,5}$/.test(n)),'账单文件与行号');
+    }
+    if(r.refundEvent===undefined)return;
+    check(r.refundEvent===1&&r.type==='refund'&&txt(r.source,32)&&r.source&&txt(r.profile,32)&&r.profile,'退款来源');
+    for(const k of ['orderNo','tradeNo','refundNo'])check(txt(r[k],120),'退款单号');
+    check(!r.number&&(!r.refundNo||r.refundNo!==r.orderNo)&&(r.legacyNumber===undefined||txt(r.legacyNumber,120)),'独立退款号');
+  }
   function validate(d) {
     check(d?.format===1&&keyok(d.epoch),'备份版本');
     for(const k of lists){
@@ -83,14 +125,17 @@ const Book = (() => {
       }else check(!r.fee,'非转账手续费');
       if(r.type==='value') requireOk(a.kind==='stock','只有证券账户可以更新估值。');
       if(r.type==='refund')returns.set(r.ref,(returns.get(r.ref)||0)+r.amount);
-      const ex=external(r);
-      if(ex){requireOk(!numbers.has(ex),'同一平台账号的交易单号已存在，请先核对。');numbers.add(ex);}
+      checkEvent(r);
+      for(const ex of externalKeys(r)){
+        requireOk(!numbers.has(ex),'同一平台账号的交易单号或退款事件已存在，请先核对。');numbers.add(ex);
+      }
       rows.set(r.id,r);
     }
     for(const r of rows.values())if(r.type==='refund'){
       const e=rows.get(r.ref);
       requireOk(e?.type==='expense','这笔消费有关联退款，请先核对退款记录。');
       requireOk(e.at<=r.at,'到账时间不能早于原消费。');
+      if(r.refundEvent===1)requireOk(canRefund(e,r),'退款与原消费的平台、账号或原订单号不一致。');
       requireOk(returns.get(r.ref)<=e.amount,'累计退款不能超过原消费。');
     }
     for(const b of d.budgets)check(validDay(b.id+'-01')&&cash(b.amount)&&b.amount>=0,'月预算');
@@ -98,6 +143,9 @@ const Book = (() => {
     for(const x of d.reviews)check(validDay(x.id)&&x.id<=today(),'核对日期');
     for(const b of d.batches){
       check(txt(b.label,108)&&validTime(b.at)&&Number.isSafeInteger(b.count)&&Array.isArray(b.undo)&&b.undo.every(x=>x&&keyok(x.id)&&['entries','ignored','rules'].includes(x.list)&&x.after?.id===x.id&&(!x.before||x.before.id===x.id)),'导入历史');
+      if(b.decisions!==undefined)check(Array.isArray(b.decisions)&&b.decisions.length<=55000&&b.decisions.every(it=>
+        it&&Number.isSafeInteger(it.row)&&it.row>0&&['add','join','replace','skip'].includes(it.action)&&
+        (it.action==='skip'||keyok(it.entry))),'导入选择');
       for(const key of ['added','updated','skipped'])check(Number.isSafeInteger(b[key])&&b[key]>=0,'导入笔数');
     }
     for(const i of d.ignored)check(txt(i.key,700),'删除或忽略的记录');
@@ -124,6 +172,7 @@ const Book = (() => {
               r.amount>=(r.type==='value'?0:1),'撤销流水的类型、账户、时间和金额');
             if(r.type==='transfer')check(keyok(r.to)&&r.to!==r.account&&cash(r.fee??0)&&(r.fee??0)>=0,'撤销转账');
             if(r.type==='refund')check(keyok(r.ref),'撤销退款');
+            checkEvent(r);
           }else if(op.list==='rules'){
             let key;try{key=JSON.parse(r.key);}catch{}
             check(keyok(r.account)&&Array.isArray(key)&&key.length===3&&key.every(v=>txt(v,120)),'撤销规则');
@@ -208,6 +257,16 @@ const Book = (() => {
   function near(a,b) {
     const same=a.amount===b.amount&&a.type===b.type;
     if(!same||a.type==='value'||a.type==='transfer')return false;
+    if(a.source&&b.source&&!sameProfile(a,b))return false;
+    if(a.type==='refund'&&a.source&&b.source){
+      if(a.refundNo&&b.refundNo)return a.refundNo===b.refundNo;
+      const left=originalNumber(a),right=originalNumber(b);
+      if(left&&right&&left===right)return true;
+      if(a.number===b.refundNo&&a.number||b.number===a.refundNo&&b.number)return true;
+      if(a.orderNo&&b.orderNo&&a.orderNo!==b.orderNo)return false;
+      const sameDay=a.at.slice(0,10)===b.at.slice(0,10);
+      return a.at===b.at||!!(sameDay&&a.merchant&&a.merchant===b.merchant);
+    }
     const exA=external(a),exB=external(b);
     if(exA&&exB&&a.source===b.source&&a.profile===b.profile)return exA===exB;
     const diff=Math.abs(Date.parse(a.at.replace(' ','T')+'Z')-Date.parse(b.at.replace(' ','T')+'Z'));
@@ -236,20 +295,21 @@ const Book = (() => {
     d.reviews=d.reviews.filter(c=>!days.has(c.id));
   }
   function remember(d,r) {
-    const key=external(r);
-    if(key&&!d.ignored.some(x=>x.key===key))d.ignored.push({id:id(),key});
+    for(const key of externalKeys(r))if(!d.ignored.some(x=>x.key===key))d.ignored.push({id:id(),key});
   }
   function rollback(d,batch,force=false) {
     const undo=[...batch.undo].reverse(), dirty=[],changed=[];
+    const pending={entries:d.entries.slice(),rules:d.rules.slice(),ignored:d.ignored.slice()};
     for(const op of undo){
-      const row=get(d[op.list],op.id);
+      const row=get(pending[op.list],op.id);
       if(!equal(row,op.after)){dirty.push(op); if(!force)continue;}
       if(op.list==='entries')changed.push(...[row,op.before].filter(Boolean));
-      put(d[op.list],op.before||null,op.id);
+      put(pending[op.list],op.before||null,op.id);
     }
     if(dirty.length&&!force)return dirty.length;
+    Object.assign(d,pending);
     uncheck(d,changed);put(d.batches,null,batch.id);
     return 0;
   }
-  return {id,clone,time,today,dayShift,mdays,monthShift,validDay,validTime,cents,decimal,blank,validate,checkHistory,order,get,put,calc,summary,estimate,budget,external,sameBill,near,equal,uncheck,remember,rollback,lists,types,kinds};
+  return {id,clone,time,today,dayShift,mdays,monthShift,validDay,validTime,cents,decimal,blank,validate,checkHistory,order,get,put,calc,summary,estimate,budget,external,externalKeys,displayNumber,canRefund,suggestOrigin,sameProfile,sameBill,near,equal,uncheck,remember,rollback,lists,types,kinds};
 })();

@@ -366,7 +366,7 @@ function filtered(){
  const f=filters,q=f.search.trim().toLowerCase();
  return rows.filter(r=> (f.all||r.at.startsWith(month))&&(!f.type||r.type===f.type)&&(!f.day||r.at.startsWith(f.day))
   &&(!f.source||f.source===(r.source||'手动'))&&(!f.category||r.category===f.category||(f.category==='手续费'&&r.fee))
-  &&(!f.account||r.account===f.account||r.to===f.account)&&(!q||[r.note,r.merchant,r.category,r.number,r.channel,r.status,pathName(r),r.at,Book.decimal(r.amount)].join(' ').toLowerCase().includes(q))).reverse();
+  &&(!f.account||r.account===f.account||r.to===f.account)&&(!q||[r.note,r.merchant,r.category,Book.displayNumber(r),r.refundNo,r.orderNo,r.legacyNumber,r.channel,r.status,pathName(r),r.at,Book.decimal(r.amount)].join(' ').toLowerCase().includes(q))).reverse();
 }
 function ledgerGroups(){
  const records=filtered(),s=Book.summary(records),out=new Map();
@@ -465,7 +465,7 @@ function detail(id){
  const r=Book.get(rows,id);
  assertUser(r,'该记录已更新，请刷新。');
  const orig=Book.get(rows,r.ref),remaining=r.amount-(total.paidBack[id]||0);
- const list=[['实际账户',pathName(r)],['发生时间',r.at],['类别',r.category||types[r.type]],['支付渠道',r.channel],['交易对方',r.merchant],['备注',r.note],['来源',showSource(r)+(r.profile?' · '+r.profile:'')],['交易单号',r.number],['平台状态',r.status],['对方流水号',r.peer?.number],['手续费',r.fee?currency(r.fee):''],['证券总资产',r.type==='value'?currency(r.amount):''],['关联消费',orig?rowName(orig)+' · '+currency(orig.amount):''],['累计已退',total.paidBack[id]?currency(total.paidBack[id]):'']];
+ const list=[['实际账户',pathName(r)],['发生时间',r.at],['类别',r.category||types[r.type]],['支付渠道',r.channel],['交易对方',r.merchant],['备注',r.note],['来源',showSource(r)+(r.profile?' · '+r.profile:'')],['交易单号',Book.displayNumber(r)],['原订单号',r.orderNo],['退款流水号',r.refundNo],['旧版单号',r.legacyNumber],['平台状态',r.status],['对方流水号',r.peer?.number],['手续费',r.fee?currency(r.fee):''],['证券总资产',r.type==='value'?currency(r.amount):''],['关联消费',orig?rowName(orig)+' · '+currency(orig.amount):''],['累计已退',total.paidBack[id]?currency(total.paidBack[id]):'']];
  showPanel(types[r.type]+'详情',`<div class="detail-sum">${entryIcon(r)}<strong>${currency(rowAmount(r),r.type!=='transfer')}</strong><span>${h(rowName(r))}</span></div>
  <div class="details">${list.filter(([,v])=>v).map(([k,v])=>kv(k,v)).join('')}</div>
  <div class="actions end">${btn('delete-entry','删除','trash','danger',id)}
@@ -487,7 +487,9 @@ function refundable(d,editing=''){
  const taken={};for(const r of d.entries)if(r.type==='refund'&&r.id!==editing)taken[r.ref]=(taken[r.ref]||0)+r.amount;
  return d.entries.filter(r=>r.type==='expense'&&r.amount>(taken[r.id]||0)).sort(Book.order).reverse().map(e=>({...e,remain:e.amount-(taken[e.id]||0)}));
 }
-const refundOptions=(d,edit='')=>[['','选择原支出'],...refundable(d,edit).map(e=>[e.id,e.at.slice(0,10)+' '+rowName(e).slice(0,22)+' · 可退 '+currency(e.remain)])];
+const refundOptions=(d,edit='',event=null)=>[['','选择原支出'],...refundable(d,edit)
+ .filter(e=>!event||Book.canRefund(e,event))
+ .map(e=>[e.id,e.at.slice(0,10)+' '+rowName(e).slice(0,22)+' · 可退 '+currency(e.remain)+(event&&e.source?' · '+e.source+' '+(e.profile||'本人')+' '+(e.number||''):'')])];
 
 function entry(type='expense',params={}){
  const old=Book.get(data.entries,params.edit);
@@ -518,7 +520,7 @@ function renderEntry(){
  const payKinds=[['','未指定'],'微信支付','支付宝','银行卡','现金','其他'];
  if(d.channel&&!payKinds.includes(d.channel))payKinds.push(d.channel);
  const body=`${!editing&&!isValue?`<div class="seg type-tabs">${['expense','income','transfer','refund'].map(k=>btn('entry-type',types[k],'',k===t?'on':'',k)).join('')}</div>`:''}
- ${refund?field('原消费',select('ref',refundOptions(data,d.edit),d.ref,'required')):''}
+ ${refund?field('原消费',select('ref',refundOptions(data,d.edit,d.refundEvent?{...d,at:'9999'}:null),d.ref,'required')):''}
  <label class="money-entry"><span>${isValue?'证券总资产（持仓市值和账户现金合计）':types[t]+'金额'}</span><div><b>¥</b>${amtInput('amountText',d.value)}</div></label>
  ${normal?`<div class="chip-section"><div class="label">分类</div><div class="choice-row">${cats.map(k=>`<label><input type="radio" name="category" value="${h(k)}" ${d.category===k?'checked':''}><span>${h(k)}</span></label>`).join('')}<label><input type="radio" name="category" value="_custom"><span>＋ 自定义</span></label></div>
  <div id="custom-box" hidden>${input('catCustom','','maxlength="24" placeholder="输入新分类"')}</div></div>`:''}
@@ -772,7 +774,7 @@ function showReview(){
  const sum=Book.summary(s.items.filter(i=>i.action==='add').map(i=>i.e));
  let body=`<div class="import-stats"><b>${h(s.source)} · ${h(s.profile)}</b>${pill('新增 '+n.add+' 笔','yes')}${pill('合并 / 更新 '+(n.join+n.replace)+' 笔')}${pill('待核对 '+n.check+' 笔','check')}${pill('跳过 '+n.skip+' 笔','skip')}</div>
  ${n.add?hint('新增收入 '+currency(sum.income)+' · 新增净支出 '+currency(sum.net)+'。合并或更新后的实际变动会在提交前列出。'):''}
- ${s.skipped?hint('已自动跳过 '+s.skipped+' 笔单号、事件、金额和状态一致的重复记录。'):''}
+ ${s.skipped?hint('已自动跳过 '+s.skipped+' 笔已核对的重复记录。'):''}
  ${s.errors.length?`<details class="problems"><summary>未纳入 ${s.errors.length} 行，查看原因</summary><div>${s.errors.slice(0,250).map(([i,m])=>'<p>第 '+i+' 行 · '+h(m)+'</p>').join('')}${s.errors.length>250?hint('仅列出前 250 条。'):''}</div></details>`:''}
  ${methods.size?`<div class="mapping"><b>按付款方式批量指定账户</b>${hint('将用于本批未单独修改的记录，并在确认后记住对应关系。')}
  ${[...methods].slice(0,20).map(([m,k])=>`<div class="map-row"><span>${h(m)}</span>${select('mapping',[['','选择对应账户'],...accChoices()],s.rules.get(k)||'','data-method="'+h(k)+'" aria-label="对应账户"')}</div>`).join('')}</div>`:''}
@@ -797,36 +799,64 @@ function showReview(){
 }
 
 function importCandidates(exclude=''){
- const temp=Book.clone(stage.base);
+ const temp={...stage.base,entries:stage.base.entries.slice()};
  for(const it of stage.items){
-   if(it.e.id===exclude||it.e.type!=='expense'||it.action!=='add')continue;
-   temp.entries.push(it.e);
+   if(it.e.id===exclude||!['expense','refund'].includes(it.e.type))continue;
+   if(it.action==='add')temp.entries.push(it.e);
+   if(it.action==='replace'&&it.candidate)Book.put(temp.entries,{...it.e,id:it.candidate});
  }
  return temp;
 }
+function getMatch(id){
+ const existing=Book.get(stage.base.entries,id);
+ if(existing)return existing;
+ const other=findStage(id);
+ if(!other||other.action==='skip')return null;
+ if(['join','replace'].includes(other.action)){
+   const original=Book.get(stage.base.entries,other.candidate)||findStage(other.candidate)?.e;
+   if(original)return other.action==='join'?original:{...other.e,id:original.id};
+ }
+ return other.e;
+}
 function compareBlock(r,label){
  if(!r)return '';
- return `<div class="compare-item"><b>${h(label)}</b>${kv('时间',r.at.slice(0,16))}${kv('金额',types[r.type]+' '+currency(r.amount))}${kv('商户',r.merchant||r.note||'未填写')}${kv('账户',r.account?account(r.account).name:r.method||'未选择')}${kv('分类',r.category||types[r.type])}${r.status?kv('状态',r.status):''}${r.number?kv('单号',r.number):''}</div>`;
+ const numbers=[['交易单号',r.orderNo===Book.displayNumber(r)?'':Book.displayNumber(r)],['原订单号',r.orderNo],['退款流水号',r.refundNo]];
+ return `<div class="compare-item"><b>${h(label)}</b>${kv('时间',r.at)}${kv('金额',types[r.type]+' '+currency(r.amount))}
+ ${kv('来源',r.source?r.source+' · '+(r.profile||'本人'):'手动记录')}
+ ${kv('商户',r.merchant||r.note||'未填写')}${kv('账户',r.account?account(r.account).name:r.method||'未选择')}
+ ${r.type==='refund'?'':kv('分类',r.category||types[r.type])}${r.status?kv('状态',r.status):''}
+ ${numbers.filter(([,v])=>v).map(([k,v])=>kv(k,v)).join('')}
+ ${r.type==='refund'&&!r.refundNo?hint('独立退款号未确认'):''}</div>`;
 }
 function inspect(k){
  const it=findStage(k),e=it.e;
- const match=Book.get(stage.base.entries,it.candidate);
- const optionsForMatch=it.exact?[match].filter(Boolean):it.candidates.map(i=>Book.get(stage.base.entries,i)).filter(Boolean);
- const choices=it.exact?[['skip','跳过此项'],...(match?[['replace','更新原记录']]:[])]:[['add',match?'两笔都保留':'新增入账'],...(match?[['join','合并为一笔']]:[]),['skip','跳过此项']];
+ const match=getMatch(it.candidate);
+ const optionsForMatch=it.exact?[it.candidate]:it.candidates;
+ const rowsForMatch=optionsForMatch.map(id=>[id,getMatch(id)]).filter(([,r])=>r);
+ const label=id=>findStage(id)?'本批第 '+findStage(id).n+' 行':'已有流水';
+ const choices=it.unsettled||(it.exact&&match?.refundEvent&&e.type!=='refund')?[['skip','保留原账，跳过本项']]:
+   it.exact?[['skip','跳过此项'],...(match?[['replace','更新原记录']]:[])]:[
+     ['add',match?'两笔都保留':'新增入账'],
+     ...(match?[['join',e.type==='refund'?'关联为同一笔退款':'合并为一笔']]:[]),['skip','跳过此项']];
  const mode=choices.some(x=>x[0]===it.action)?it.action:(match?'':'add');
  const body=`${it.reason?tip(h(it.reason)):''}
- ${optionsForMatch.length>1?field('选择疑似重复的原记录',select('match',optionsForMatch.map(v=>[v.id,v.at.slice(0,16)+' '+rowName(v)+' / '+account(v.account).name]),it.candidate)):''}
- <div class="compare ${match?'double':''}">${compareBlock(match,'已有流水')}${compareBlock(e,stage.source+'账单')}</div>
+ ${rowsForMatch.length>1?field('选择疑似重复的原记录',select('match',rowsForMatch.map(([id,v])=>[id,label(id)+' · '+v.at+' '+rowName(v)+' / '+(v.account?account(v.account).name:'未选账户')]),it.candidate)):''}
+ <div class="compare ${match?'double':''}">${compareBlock(match,label(it.candidate))}${compareBlock(e,'本批第 '+it.n+' 行')}</div>
  ${field('处理方式',select('decision',[['','请选择处理方式'],...choices],mode,'required'))}
  <div id="entry-fields" class="stack"></div>
- ${hint('合并保留手记的分类和备注，补入平台单号。更新已有记录将采用文件中的金额与时间。')}`;
+ ${hint(e.type==='refund'?'原订单号相同也可能是不同退款。关联只登记来源，不会再次增加余额。':'合并保留手记的分类和备注，补入平台单号。更新已有记录将采用文件中的金额与时间。')}`;
  showPanel('核对第 '+it.n+' 行',body,async f=>{
    const mode=f.decision;
    if(mode==='skip'){it.action='skip';it.touched=true;it.reason='已选择跳过';showReview();return;}
-   const v=Book.clone(it.e),t=f.rowType||e.type;
+   const t=f.rowType||e.type,v=Bills.asType(it,t);
+   assertUser(!it.unsettled&&choices.some(([id])=>id===mode),'请选择可用的处理方式。');
+   if((mode==='join'||mode==='replace')&&findStage(it.candidate)){
+     assertUser(['add','join','replace'].includes(findStage(it.candidate).action),'请先核对前一行记录。');
+   }
    if(mode==='join'){
      assertUser(match&&match.amount===e.amount&&match.type===e.type,'请选同金额、同类型的账单。');
-     assertUser(!Book.external(match)||Book.external(match)===Book.external(e),'这条记录已有其他平台单号，不能覆盖。请核对来源。');
+     assertUser(!match.source||Book.sameProfile(match,e),'不同平台或平台账号的记录不能合并。');
+     assertUser(match.type==='refund'||!Book.external(match)||Book.external(match)===Book.external(e),'这条记录已有其他平台单号，不能覆盖。请核对来源。');
      assertUser(match.type!=='refund'||match.ref,'请选择关联原支出。');
      v.account=match.account;v.category=match.category||v.category;
    }else{
@@ -836,7 +866,13 @@ function inspect(k){
      if(t==='transfer'){
        assertUser(f.rowTo&&f.rowTo!==f.rowAccount,'请选择不同的转入账户。');
        v.to=f.rowTo;v.fee=Book.cents(f.fee||'0');assertUser(v.fee>=0,'手续费不能为负。');
-     }else if(t==='refund'){assertUser(f.rowRef,'请选择对应的原消费，若尚未记录请先补记原消费。');v.ref=f.rowRef;}
+     }else if(t==='refund'){
+       assertUser(f.rowRef,'请选择对应的原消费，若尚未记录请先补记原消费。');
+       const available=refundable(importCandidates(e.id),mode==='replace'?match?.id:'').find(r=>r.id===f.rowRef);
+       assertUser(available&&Book.canRefund(available,v),'退款来源、原单号或时间不匹配。');
+       assertUser(v.amount<=available.remain,'累计退款不能超过原消费。');
+       v.ref=f.rowRef;
+     }
      else assertUser(v.category,'请填写分类。');
    }
    for(const aid of [v.account,v.to].filter(Boolean)){const a=account(aid);assertUser(!a.start||a.start<=v.at,'交易早于'+a.name+'的起算时间，请核对或跳过。');}
@@ -847,12 +883,15 @@ function inspect(k){
    const mode=$('[name=decision]').value;
    const box=$('#entry-fields');
    if(!mode||mode==='skip'){box.innerHTML='';return;}
-   if(mode==='join'){box.innerHTML=tip('将使用已有流水的账户 '+h(account(match.account).name)+'，这次不再扣款。');return;}
+   if(mode==='join'){box.innerHTML=tip('保留原流水的账户和金额，本次不重复入账。');return;}
    let content=`<div class="fields">${field('类型',select('rowType',Object.entries(types).filter(([k])=>k!=='value'),type))}${field(type==='transfer'?'转出账户':'实际账户',select('rowAccount',[['','请选择账户'],...accChoices()],primary))}</div>`;
    if(type==='transfer')content+=`<div class="fields">${field('转入账户',select('rowTo',[['','请选择账户'],...accChoices()],e.to||''))}${field('手续费',amtInput('fee',e.fee?Book.decimal(e.fee):''))}</div>`;
    else if(type==='refund'){
-      const temp=importCandidates(e.id);const ref=e.ref||temp.entries.find(r=>it.original&&r.type==='expense'&&r.number===it.original)?.id||'';
-      content+=field('关联原支出',select('rowRef',refundOptions(temp,match?.id),ref));
+      const temp=importCandidates(e.id),event=Bills.asType(it,'refund');
+      const ref=e.ref||Book.suggestOrigin(temp,event);
+      const opts=refundOptions(temp,mode==='replace'?match?.id:'',event);
+      content+=field('关联原支出',select('rowRef',opts,ref,'required'));
+      if(opts.length===1)content+=hint('没有可退的匹配消费。请先核实平台账号、原订单和剩余可退金额。');
    }else{
       const name=type===e.type?e.category:groups[type][0];
       content+=field('分类',input('cat',name,'maxlength="24" list="categories"')+'<datalist id="categories">'+options(groups[type])+'</datalist>');
@@ -867,31 +906,7 @@ function inspect(k){
 async function commitImport(){
  const s=stage,n=reportStats(s);assertUser(!n.check,'还有待核对的记录。');
  assertUser(Book.equal(s.base,book()),'预览后账本有更新，请重新选择文件再核对，避免重复入账。');
- const d=Book.clone(s.base),batch={id:Book.id(),at:dateTime(),label:s.source+' · '+s.profile,count:n.add+n.join+n.replace,added:n.add,updated:n.join+n.replace,skipped:n.skip,undo:[]},changed=[];
- const matched=new Set();
- function change(list,e){
-   const before=Book.get(d[list],e.id)||null;
-   if(Book.equal(e,before))return;
-   batch.undo.push({id:e.id,list,before,after:e});Book.put(d[list],e);
-   if(list==='entries')changed.push(...[before,e].filter(Boolean));
- }
- for(const it of s.items.filter(i=>!['skip','check'].includes(i.action))){
-   let e={...it.e,batch:batch.id};
-   if(it.action==='join'||it.action==='replace'){
-     const match=Book.get(s.base.entries,it.candidate);
-     assertUser(match&&!matched.has(match.id),'多条账单指向同一笔记录，请逐条确认。');
-     matched.add(match.id);
-     e=it.action==='join'?{...e,...match,method:e.method,merchant:e.merchant||match.merchant||'',note:match.note||e.note||'',channel:e.channel,source:e.source,profile:e.profile,number:e.number,status:e.status,batch:batch.id}:
-       {...e,id:match.id,note:match.note||e.note||''};
-   }
-   change('entries',e);
- }
- assertUser(changed.length,'没有需要入账的记录。');
- for(const [k,v] of s.rules){
-   if(!s.items.some(x=>methodKey(x.e)===k&&x.action!=='skip'))continue;
-   const r=d.rules.find(x=>x.key===k);change('rules',{id:r?.id||Book.id(),key:k,account:v});
- }
- Book.uncheck(d,changed);d.batches.push(batch);Book.validate(d);
+ const {d,batch,changed}=Bills.prepare(s,dateTime());
  const after=Book.calc(d),net=Book.summary(after.rows).net-Book.summary(rows).net;
  const message='新增 '+n.add+' 笔，合并或更新 '+(n.join+n.replace)+' 笔，跳过 '+n.skip+' 笔。'+(s.errors.length?'另有 '+s.errors.length+' 行未纳入。':'')+'\n净支出变化 '+currency(net,true)+'，入账后总资产 '+currency(after.total)+'。';
  if(!await confirmIt('确认本次导入？',message,'确认入账'))return;
@@ -901,6 +916,7 @@ async function commitImport(){
 function historyPanel(){
  showPanel('导入历史',data.batches.length?`${hint('撤销会还原合并前的手记和付款对应关系。撤销不恢复旧的对账确认。')}
  ${data.batches.slice().reverse().map(b=>`<div class="history"><b>${h(b.label)}</b>${hint(h(b.at)+' · 新增 '+(b.added||0)+'，合并或更新 '+(b.updated||0)+'，跳过 '+(b.skipped||0))}
+ ${b.decisions?.length?`<details><summary>核对选择（${b.decisions.length} 行）</summary>${b.decisions.slice(0,100).map(it=>kv('第 '+it.row+' 行',actionLabel[it.action])).join('')}${b.decisions.length>100?hint('这里展示前 100 行，完整选择保存在 JSON 备份。'):''}</details>`:''}
  <div class="actions">${btn('undo-import','撤销这次导入','refund','ghost sm',b.id)}${btn('forget-batch','仅清理记录','','link',b.id)}</div></div>`).join('')}`:empty('还没有导入过账单','可从已解压的个人对账文件导入。',btn('import','导入账单','upload','primary'),'file'));
 }
 async function undoBatch(k){
@@ -927,8 +943,8 @@ function tableFile(name,rows){
 }
 function exportCSV(records){
  assertUser(records.length>0,'没有可导出的流水。');
- tableFile('账本流水',[['时间','类型','类别','金额（元）','账户','对方账户','转账手续费','净支出','收入','估值变动','支付渠道','交易对方','备注','来源','交易单号','记录编号','原记录编号'],
-  ...records.map(r=>{const s=Book.summary([r]);return [r.at,types[r.type],r.category,Book.decimal(r.amount),account(r.account).name,r.to?account(r.to).name:'',Book.decimal(r.fee||0),Book.decimal(s.net),Book.decimal(s.income),Book.decimal(s.profit),r.channel,r.merchant,r.note,showSource(r),r.number,r.id,r.ref||''];})]);
+ tableFile('账本流水',[['时间','类型','类别','金额（元）','账户','对方账户','转账手续费','净支出','收入','估值变动','支付渠道','交易对方','备注','来源','交易单号','记录编号','原记录编号','平台账号','原订单号','退款流水号'],
+  ...records.map(r=>{const s=Book.summary([r]);return [r.at,types[r.type],r.category,Book.decimal(r.amount),account(r.account).name,r.to?account(r.to).name:'',Book.decimal(r.fee||0),Book.decimal(s.net),Book.decimal(s.income),Book.decimal(s.profit),r.channel,r.merchant,r.note,showSource(r),Book.displayNumber(r),r.id,r.ref||'',r.profile||'',r.orderNo||'',r.refundNo||''];})]);
 }
 function exportReport(){
  const annual=reportMode==='year';
@@ -1005,13 +1021,13 @@ function guidePanel(){
  const help=[
  ['第一次使用','先到“账户”填写期初余额。若从月初开始导入，请填月初的实际余额。若只知道当下余额，就把现在设为起点。'],
  ['快速记账','点“记一笔”或按 N。用微信扫码但银行卡扣款时，选银行卡作为实际账户、微信支付作为渠道。'],
- ['账单与退款','按支付账号分别导入。相同交易单号和事件会核对状态与金额，模糊重复由你决定。到账退款关联原支出。'],
+ ['账单与退款','每个平台账号使用固定别名。无独立退款号的等额退款可以分别保留，也可关联为一笔。旧版漏掉的退款请用原始对账文件重新核对。'],
  ['证券与预算','证券账户只记净转入、转出和总资产，估值差额单列。建议在月末补录总资产。明起日均假设今天不再支出。'],
  ['备份与隐私','账本仅保存在当前浏览器。更换浏览器或清理数据前请先备份。'],
  ['来源与恢复','在本机存储中核对两处来源，导出后再选择。恢复或迁移前请关闭其他账本页面，包括旧版本。只保留最近一次替换前的快照。'],
  ['文件说明','JSON 完整备份可恢复账本（单份最多 128 MiB）。CSV 用于查看，不能替代备份。文件均为明文，导出不受隐藏金额开关影响。']
  ];
- showPanel('使用说明 · v1.0.1',help.map(([k,v])=>`<div class="help"><b>${k}</b><p>${v}</p></div>`).join(''));
+ showPanel('使用说明 · v1.1.0',help.map(([k,v])=>`<div class="help"><b>${k}</b><p>${v}</p></div>`).join(''));
 }
 function remindPanel(){
  showPanel('日终提醒',`${field('提醒时间（北京时间）',input('reminder',Store.getPref('reminder'),'type="time"'))}${hint('仅在本机打开账本时展示一次汇总。清空时间即可关闭，无需通知权限。')}`,f=>{Store.pref('reminder',f.reminder);closePanel();paint();toast('提醒设置已保存');},'保存设置');

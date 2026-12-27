@@ -8,9 +8,13 @@
 node tests/ui.test.cjs . ../test-output/ui
 node tests/storage.test.cjs . ../test-output/storage
 node tests/capacity.test.cjs . ../test-output/capacity
+node tests/refunds.test.cjs .
+node tests/import.test.cjs . ../test-output/import
 ```
 
 - 界面覆盖记账、退款、预算、转账、估值、统计、CSV、示例隔离、刷新以及桌面与手机宽度。
 - 存储覆盖原版 33,220,090 字节样本、旧上限附近的三份备份、错误输入、空间不足、暂存损坏、写入中断、两处数据源以及双标签页。中断和权限异常用测试上下文模拟。
 - 容量回归解析正好 128 MiB 的备份，检查 50,000 项的边界和超限救援导出。请预留充足内存。此测试不会把上限样本写入浏览器数据库。
 - 浏览器对本地文件地址的存储策略可能不同，应在目标环境另行验证。测试仅使用虚构数据。请勿将测试产物或真实账本放入发行包。
+
+退款单元测试仅使用 Node.js。导入界面用例实际操作预览、入账、重导、核对和撤销。可在具备 Python 3 的环境运行 `python tests/formats.py ../test-output/fixtures` 生成虚构的 XLSX、GB18030 CSV、UTF-16 TSV。设置 LEDGER_FORMATS 指向该目录后运行导入界面测试，会同时核对这三种格式。设置 LEDGER_LEGACY 指向原版源码还会用其计算模块验证新版导出的数据和整批撤销。

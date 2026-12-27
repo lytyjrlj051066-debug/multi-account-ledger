@@ -15,3 +15,4 @@
 !/tests/*.test.cjs
 !/tests/browser.cjs
 !/tests/README.md
+!/tests/formats.py

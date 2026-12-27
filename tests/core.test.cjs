@@ -40,7 +40,7 @@ function makeLegacyBackup() {
   return JSON.stringify({ name: '多账户记账本', schema: 1, created: at, book });
 }
 
-module.exports = { makeLegacyBackup, LEGACY_BYTES, LEGACY_SHA256 };
+module.exports = { loadCore, makeLegacyBackup, LEGACY_BYTES, LEGACY_SHA256 };
 
 function loadCore(root) {
   // Only the browser's two pure accounting modules are loaded. No DOM or app boot.
