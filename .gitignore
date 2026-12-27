@@ -16,3 +16,5 @@
 !/tests/browser.cjs
 !/tests/README.md
 !/tests/formats.py
+!/scripts/
+!/scripts/build-portable.py

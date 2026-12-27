@@ -20,3 +20,15 @@ node tests/import.test.cjs . ../test-output/import
 - 浏览器对本地文件地址的存储策略可能不同，应在目标环境另行验证。测试仅使用虚构数据。请勿将测试产物或真实账本放入发行包。
 
 退款单元测试仅使用 Node.js。导入界面用例实际操作预览、入账、重导、核对和撤销。可在具备 Python 3 的环境运行 `python tests/formats.py ../test-output/fixtures` 生成虚构的 XLSX、GB18030 CSV、UTF-16 TSV。设置 LEDGER_FORMATS 指向该目录后运行导入界面测试，会同时核对这三种格式。设置 LEDGER_LEGACY 指向原版源码还会用其计算模块验证新版导出的数据和整批撤销。
+
+## 单文件版
+
+从源码根目录运行以下命令。构建器使用 Python 3 标准库，读取版本对应的网页源码、图标和 MIT 许可证，嵌入脚本并计算内容安全策略所需的摘要。输出路径必须尚不存在。
+
+```text
+python scripts/build-portable.py . ../multi-account-ledger-v1.1.0.html
+node tests/portable.test.cjs ../multi-account-ledger-v1.1.0.html ../test-output/portable
+node tests/ui.test.cjs ../multi-account-ledger-v1.1.0.html ../test-output/portable-ui
+```
+
+浏览器用例仅允许载入这个文件。使用虚构旧版记录检查单文件版独立存储、账户偏好、续记、重新打开、完整备份与窄屏布局。构建与测试都不需要实际账本。

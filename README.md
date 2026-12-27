@@ -6,9 +6,13 @@
 
 ## 打开与试用
 
-1. 在 GitHub 仓库页面选择 **Code**，再选 **Download ZIP**，或从 **Releases** 下载版本压缩包。
-2. 解压整个文件夹，保持文件的相对位置，使用现代浏览器打开 `index.html`。
-3. 只有本应用的两处存储都可读取且没有旧账时，才按新账本打开。点击“体验示例”可试用虚构流水。退出体验会丢弃示例改动。
+- [下载网页版 ZIP](https://github.com/lytyjrlj051066-debug/multi-account-ledger/releases/download/v1.1.0/multi-account-ledger-v1.1.0.zip)。原网页用户建议选这一版。解压整个文件夹，保持文件的相对位置，再用现代浏览器打开 `index.html`。
+- [下载单文件 HTML](https://github.com/lytyjrlj051066-debug/multi-account-ledger/releases/download/v1.1.0/multi-account-ledger-v1.1.0.html)。保存文件后直接在本地打开，可独立离线使用。
+- [发行说明和校验值](https://github.com/lytyjrlj051066-debug/multi-account-ledger/releases/tag/v1.1.0) · [旧版 v1.0.0](https://github.com/lytyjrlj051066-debug/multi-account-ledger/releases/tag/v1.0.0)
+
+**升级前，请在原地址导出完整 JSON。** 单文件版和网页版各有独立的存储名称。更换版本入口、浏览器或站点后，请核对当前账本，从备份迁移时先检查目标位置是否已有数据。保留原账和备份，确认新旧流水与余额一致。
+
+只有本应用的两处存储都可读取且没有旧账时，才按新账本打开。点击“体验示例”可试用虚构流水。退出体验会丢弃示例改动。
 
 若手机浏览器不支持打开本地文件夹，可以将项目作为静态网页放在独立、可信的站点中使用。账本不会自动传到其他设备，切换浏览器或网址前请先备份。
 
@@ -56,7 +60,7 @@
 | `js/storage.js` | 本地读写和同一浏览器多标签页更新 |
 | `js/app.js` | 视图、表单、图表和虚构示例 |
 
-无需安装依赖或运行构建脚本。微信支付和支付宝名称仅用于说明支持的账单格式。
+直接打开成品无需安装依赖或运行构建脚本。开发者可使用源码中的 `scripts/build-portable.py` 重建单文件版，详见[构建和离线测试](https://github.com/lytyjrlj051066-debug/multi-account-ledger/blob/v1.1.0/tests/README.md)。微信支付和支付宝名称仅用于说明支持的账单格式。
 
 ## 版本记录
 

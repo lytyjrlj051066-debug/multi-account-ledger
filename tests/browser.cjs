@@ -1,6 +1,6 @@
 'use strict';
 
-// node tests/<suite>.test.cjs <folder containing index.html> <isolated output folder>
+// node tests/<suite>.test.cjs <folder containing index.html or standalone HTML file> <isolated output folder>
 // Uses an existing Playwright and Chromium browser. No browser profile is reused.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,9 +25,11 @@ function inside(parent, candidate) {
 
 async function run(suite) {
   const [, , repo, out] = process.argv;
-  assert.ok(repo && out, 'Provide the ledger folder and an output folder');
-  const root = fs.realpathSync(repo);
-  const url = pathToFileURL(path.join(root, 'index.html')).href;
+  assert.ok(repo && out, 'Provide the ledger folder or HTML file and an output folder');
+  const entry = fs.realpathSync(repo);
+  const single = fs.statSync(entry).isFile();
+  const root = single ? path.dirname(entry) : entry;
+  const url = pathToFileURL(single ? entry : path.join(root, 'index.html')).href;
   assert.ok(fs.statSync(fileURLToPath(url)).isFile());
   fs.mkdirSync(out, { recursive: true });
   const output = fs.realpathSync(out);
@@ -58,7 +60,7 @@ async function run(suite) {
       const resource = new URL(route.request().url());
       if (['data:', 'blob:', 'about:'].includes(resource.protocol)) return route.continue();
       if (resource.protocol === 'file:' && !resource.hostname &&
-          inside(root, fileURLToPath(resource))) return route.continue();
+          (single ? fileURLToPath(resource) === entry : inside(root, fileURLToPath(resource)))) return route.continue();
       errors.push('Blocked unexpected resource ' + resource.protocol);
       return route.abort();
     });
