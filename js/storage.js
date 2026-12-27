@@ -292,8 +292,16 @@ const Backups=(()=>{
   function make(doc){
     if(doc?.epoch==='sample')throw Error('示例账本不能作为真实备份。');
     Book.validate(doc);
-    const text=JSON.stringify({name:'多账户记账本',schema:1,created:Book.time(),book:doc});
-    const size=new Blob([text]).size;
+    const envelope={name:'多账户记账本',schema:1,created:Book.time(),book:doc};
+    let text=JSON.stringify(envelope),size=new Blob([text]).size;
+    // Restore always assigns a fresh epoch. A longer generated epoch must not
+    // turn an otherwise restorable backup into an oversized rescue copy.
+    // Only the portable copy can use this short schema-1 marker. Live epoch,
+    // concurrency tokens, list contents and the byte ceiling stay unchanged.
+    if(size>maxBytes&&size-doc.epoch.length+1<=maxBytes){
+      text=JSON.stringify({...envelope,book:{...doc,epoch:'b'}});
+      size=new Blob([text]).size;
+    }
     let reason=size>maxBytes?'当前备份超过 128 MiB。':'';
     try{Book.checkHistory(doc);}catch(e){reason=e.message;}
     return {text,size,rescue:!!reason,reason};
