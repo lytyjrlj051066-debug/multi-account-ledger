@@ -11,3 +11,7 @@
 !/js/bills.js
 !/js/ledger.js
 !/js/storage.js
+!/tests/
+!/tests/*.test.cjs
+!/tests/browser.cjs
+!/tests/README.md

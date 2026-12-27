@@ -163,7 +163,7 @@ function context(){
  total=Book.calc(data);rows=total.rows;monthly=rows.filter(e=>e.at.startsWith(month));
  plan=Book.budget(data,rows,month,now());report=Book.estimate(data,rows,month,now());
 }
-function storageLabel(){return demo?'体验账本':'本机存储';}
+function storageLabel(){return demo?'体验账本':Store.state.readOnly?'只读模式':Store.state.legacy?'本地副本':'本机存储';}
 function navigation(){
  const link=([k,t,ic])=>`<button type="button" data-cmd="nav" data-key="${k}" ${tab===k?'aria-current="page"':''}>${ico(ic,20)}<span>${t}</span></button>`;
  return `<header class="mast"><div class="shell mast-row"><button class="brand" data-cmd="nav" data-key="home"><img width="38" height="38" src="${LOGO_URL}" alt="">多账户记账本</button>
@@ -186,6 +186,8 @@ function titleBar(){
 }
 function banner(){
  if(demo)return `<aside class="notice"><span>${ico('flag',16)} 虚构示例 · ${demo.asOf}　改动不会保存</span>${btn('demo-out','退出体验','','subtle')}</aside>`;
+ if(Store.fresh)return `<aside class="notice"><span>此位置尚无账本。可直接记第一笔新建账本，已有账本请先恢复备份。</span>${btn('restore','从备份恢复','refresh','subtle')}</aside>`;
+ if(Store.state.warning||Store.state.legacy)return `<aside class="notice"><span>${h(Store.state.warning||'正在使用本地副本，建议先导出备份再迁移至主存储。')}</span>${btn('storage','核对来源','','subtle')}</aside>`;
  return '';
 }
 function paint(top=false){
@@ -200,7 +202,8 @@ function storageError(reason){
  closePanel();
  clearTimeout(toastTimer);$('#toast').classList.remove('visible');$('#toast').textContent='';
  root.removeAttribute('aria-busy');
- root.innerHTML=`<div class="loading"><img width="62" height="62" src="${LOGO_URL}" alt=""><h1>多账户记账本</h1><p>${h(reason)}</p>${btn('reload','重新打开','refresh','ghost')}</div>`;
+ root.innerHTML=`<main class="source-choice shell" id="main"><section class="card"><h1>核对账本来源</h1><p>${h(reason)}</p>
+ ${sourceInfo()}<div class="actions source-actions">${btn('reload','重新检查','refresh','ghost')}${snapshotButton()}</div></section></main>`;
 }
 
 function hero(){
@@ -456,7 +459,7 @@ async function update(mutator,msg='已保存',options={}){
  Book.validate(d);
  if(demo)demo.doc=d;else await Store.save(d,stamp);
  if(!options.keep)closePanel();
- paint();if(msg)toast(msg);
+ paint();if(msg)toast(!demo&&Store.state.warning||msg);
 }
 function detail(id){
  const r=Book.get(rows,id);
@@ -941,40 +944,61 @@ function exportReport(){
    ['合计',...amounts(s),''],[],['类别','净支出'],...s.cats.map(([k,v])=>[k,Book.decimal(v)]),[],
    ...(!annual?[['期间投资盈亏','跨期估值差额','估值状态'],[Book.decimal(report.profit),Book.decimal(report.across),report.stale.length?'部分估值待更新':report.gaps.length?'含跨期差额':'按已有估值']]:[])]);
 }
+function exportBook(doc,name='账本备份'){
+ const saved=Backups.make(doc);
+ download(saved.rescue?name+'-超限救援副本':name,saved.text,'application/json;charset=utf-8');
+ if(saved.rescue)showPanel('已导出救援副本',tip(h(saved.reason)+' 不能直接恢复。请保留原账和副本，不要清空浏览器。'));
+ else toast('备份文件含账单明细，请妥善保管。');
+}
 function backup(){
  if(demo)throw Error('请退出体验模式后再备份真实账本。');
- download('账本备份',JSON.stringify({name:'多账户记账本',schema:1,created:Book.time(),book:book()}),'application/json;charset=utf-8');
- toast('备份文件含账单明细，请妥善保管。');
+ exportBook(book());
 }
 function restorePanel(){
  assertUser(!demo,'先退出体验模式。');
+ assertUser(!Store.state.readOnly,'尚有存储异常，请先导出并处理。');
+ if(Store.state.legacy){storagePanel();toast('请先迁移至主存储，再从备份恢复。');return;}
  showPanel('从备份恢复',`${filePicker('选择账本备份文件','.json')}
- ${hint('只读取本应用导出的 JSON 备份。预览不会修改数据，确认恢复将替换当前账本。')}
+ ${hint('单份 JSON 上限 128 MiB。预览不会修改账本。恢复前请关闭其他账本页面，先导出当前数据。')}
  ${btn('backup','先备份当前账本','export','ghost')}`,async f=>{
-   assertUser(f.file.size<=18000000,'备份超过 18 MB。');
-   let parsed;try{parsed=JSON.parse(await f.file.text());}catch{throw Error('备份文件不是有效 JSON。');}
-   assertUser(parsed.schema===1&&parsed.name==='多账户记账本'&&parsed.book?.epoch!=='sample','请选择本应用的完整账本备份。');
-   const d=Book.validate(parsed.book),calc=Book.calc(d);
-   showPanel('核对备份内容',`<div class="details">${kv('备份时间',parsed.created)}${kv('账户数量',d.accounts.length)}${kv('流水笔数',d.entries.length)}${kv('备份总资产',currency(calc.total))}${kv('当前总资产',currency(total.total))}</div>
-   ${tip('恢复后，当前 '+data.entries.length+' 笔流水会被备份内容替换。')}
+   const seen=Store.version,form=openVersion;
+   const parsed=await Backups.read(f.file);
+   if(!modal.open||form!==openVersion)return;
+   assertUser(seen===Store.version,'其他窗口刚更新账本，请重新预览。');
+   const d=parsed.book,calc=Book.calc(d);
+   showPanel('核对备份内容',`<div class="details">${kv('备份时间',parsed.created)}${kv('文件大小',(f.file.size/1048576).toFixed(2)+' MiB')}
+   ${kv('流水笔数（当前 / 备份）',data.entries.length+' / '+d.entries.length)}
+   ${kv('账户数量（当前 / 备份）',data.accounts.length+' / '+d.accounts.length)}
+   ${kv('当前总资产',currency(total.total))}${kv('备份总资产',currency(calc.total))}
+   ${kv('导入批次 / 预算 / 对账',d.batches.length+' / '+d.budgets.length+' / '+d.checks.length)}</div>
+   <details class="restore-accounts"><summary>逐账户核对备份余额</summary>${d.accounts.map(a=>kv(a.name,currency(calc.balances[a.id]))).join('')}</details>
+   ${tip('恢复会替换当前账本。浏览器只保留最近一次替换前的快照，请另存重要备份。')}
    ${field('输入“恢复”确认',input('confirmText','','required autocomplete="off"'))}`,async g=>{
      assertUser(g.confirmText==='恢复','请准确输入“恢复”。');
-     if(!await confirmIt('替换当前账本？','请确保已经保存当前账本的备份。','确认恢复',true))return;
-     await replaceBook(d,'账本已恢复');
+     assertUser(seen===Store.version,'账本已变化，请重新预览。');
+     if(!await confirmIt('替换当前账本？','请先关闭其他账本页面，并确认已单独保存当前账本。','确认恢复',true))return;
+     await replaceBook(d,'账本已恢复',seen);
    },'恢复账本');
  },'预览备份');
 }
-async function replaceBook(d,msg){
- d.epoch=Book.id();await update(b=>{for(const key of Book.lists)b[key]=d[key];b.epoch=d.epoch;},msg);
- month=now().slice(0,7);navigate('home');
+async function replaceBook(d,msg,seen,mode='restore'){
+ assertUser(!demo&&seen===Store.version,'原账本已更新，请关闭后重新核对。');
+ await Store.replace(d,seen,mode);
+ month=now().slice(0,7);stage=null;navigate('home');toast(msg);
 }
 function clearBook(){
  assertUser(!demo,'退出体验即可清除示例改动。');
- showPanel('清空账本',`${tip('本次将清空 '+data.entries.length+' 笔流水、账户、预算、对账记录与导入历史。'+'此操作仅影响本浏览器。')}
+ const seen=Store.version;
+ showPanel('清空账本',`${tip('清空当前来源的 '+data.entries.length+' 笔流水、账户、预算、对账、导入历史和恢复前快照。其他独立来源不受影响。')}
  ${btn('backup','先备份','export','ghost')}
  ${field('输入“清空账本”确认',input('confirmText','','autocomplete="off" required'))}`,async f=>{
    assertUser(f.confirmText==='清空账本','请输入“清空账本”。');
-   if(await confirmIt('确定清空账本？','没有备份就无法通过本应用恢复。','清空',true))await replaceBook(Book.blank(),'账本已清空');
+   if(await confirmIt('确定清空账本？','此操作无法撤销，请先导出备份。','清空',true)){
+     if(Store.state.legacy){
+       assertUser(seen===Store.version,'账本已更新，请重试。');
+       const empty=Book.blank();empty.epoch=Book.id();await Store.save(empty,Store.state.stamp);navigate('home');toast('当前副本已清空');
+     }else await replaceBook(Book.blank(),'账本已清空',seen,'clear');
+   }
  },'确认清空');
 }
 function guidePanel(){
@@ -984,9 +1008,10 @@ function guidePanel(){
  ['账单与退款','按支付账号分别导入。相同交易单号和事件会核对状态与金额，模糊重复由你决定。到账退款关联原支出。'],
  ['证券与预算','证券账户只记净转入、转出和总资产，估值差额单列。建议在月末补录总资产。明起日均假设今天不再支出。'],
  ['备份与隐私','账本仅保存在当前浏览器。更换浏览器或清理数据前请先备份。'],
- ['文件说明','JSON 完整备份可恢复账本。CSV 用于查看，不能替代备份。文件均为明文，导出不受隐藏金额开关影响。']
+ ['来源与恢复','在本机存储中核对两处来源，导出后再选择。恢复或迁移前请关闭其他账本页面，包括旧版本。只保留最近一次替换前的快照。'],
+ ['文件说明','JSON 完整备份可恢复账本（单份最多 128 MiB）。CSV 用于查看，不能替代备份。文件均为明文，导出不受隐藏金额开关影响。']
  ];
- showPanel('使用说明 · v1.0.0',help.map(([k,v])=>`<div class="help"><b>${k}</b><p>${v}</p></div>`).join(''));
+ showPanel('使用说明 · v1.0.1',help.map(([k,v])=>`<div class="help"><b>${k}</b><p>${v}</p></div>`).join(''));
 }
 function remindPanel(){
  showPanel('日终提醒',`${field('提醒时间（北京时间）',input('reminder',Store.getPref('reminder'),'type="time"'))}${hint('仅在本机打开账本时展示一次汇总。清空时间即可关闭，无需通知权限。')}`,f=>{Store.pref('reminder',f.reminder);closePanel();paint();toast('提醒设置已保存');},'保存设置');
@@ -1000,10 +1025,32 @@ function resumePanel(){
  <div class="actions">${btn('import','补导账单','upload','primary')}${btn('day','从今天继续','calendar','ghost',now())}</div>`);
 }
 
+function sourceInfo(){
+ const both=Store.sources.filter(s=>s.doc).length===2;
+ return Store.sources.map(s=>`<article class="source-info">
+  <strong>${h(s.label)}${s.kind===Store.state.source?' · 当前':''}</strong>
+  ${s.reason?hint(h(s.reason)):!s.doc?hint('没有账本记录'):`<div class="details">
+    ${kv('流水笔数',s.count+' 笔')}${kv('最近流水',s.last)}${kv('总资产',currency(s.total))}</div>
+    <div class="actions">${btn('source-backup','导出这份账','export','ghost sm',s.kind)}
+    ${both&&!Store.state.readOnly&&s.kind!==Store.state.source?btn('source-choose','使用这份账','check','primary sm',s.kind):''}</div>`}
+ </article>`).join('');
+}
+function snapshotButton(){return btn('snapshot','导出主存储上次替换前的快照','export','ghost wide');}
 function storagePanel(){
  if(demo){showPanel('体验账本',tip('体验期间只修改示例。退出后会恢复真实账本。')+btn('demo-out','退出体验','','primary wide'));return;}
-    showPanel('仅保存在当前浏览器',`${hint('本地版可以断网使用。账本数据保存在浏览器中，不会自动写回网页文件。换设备或清除浏览数据前，请先备份。')}
-    ${btn('backup','导出完整备份','export','primary wide')}${btn('restore','从备份恢复','refresh','ghost wide')}`);
+ const state=Store.state;
+ showPanel('本机存储',`${hint('只检查本应用的两处存储。切换不会合并数据。更换浏览器、设备或移动网页前，请导出 JSON。')}
+    ${state.warning?tip(h(state.warning)):''}${sourceInfo()}
+    ${!state.readOnly&&state.legacy?btn('migrate-local','迁移当前副本到主存储','refresh','primary wide'):''}
+    ${!state.readOnly&&!state.legacy?btn('restore','从备份恢复','refresh','ghost wide'):''}
+    ${snapshotButton()}
+    ${state.readOnly?btn('reload','重新检查','refresh','ghost wide'):''}`);
+}
+async function chooseSource(kind){
+ const item=Store.sources.find(s=>s.kind===kind);
+ assertUser(!demo&&item?.doc,'数据不可用。');
+ if(!await confirmIt('使用'+item.label+'？','此账本有 '+item.count+' 笔流水。请先分别导出两份账本，确认后只写所选来源，另一份原样保留。','选择此来源'))return;
+ await Store.choose(kind);stage=null;month=now().slice(0,7);navigate('home');startReminders();toast('当前使用'+item.label);
 }
 const fileActions={
  'stage-filter':k=>{stage.filter=k;stage.page=0;showReview();},
@@ -1035,6 +1082,14 @@ function gotoMonth(m){
 const actions={
  'nav':k=>navigate(k),
  'storage':()=>storagePanel(),
+ 'source-backup':k=>{const s=Store.sources.find(i=>i.kind===k);assertUser(!demo&&s?.doc,'无法读取这份账本。');exportBook(s.doc,k==='db'?'账本备份-主存储':'账本备份-本地副本');},
+ 'source-choose':k=>submitLock(()=>chooseSource(k)),
+ 'snapshot':async()=>{assertUser(!demo,'请先退出体验。');exportBook(await Store.previous(),'账本备份-替换前');},
+ 'migrate-local':()=>submitLock(async()=>{
+   assertUser(!demo&&Store.state.legacy,'请重新打开账本。');
+   const seen=Store.version,source=book();
+   if(await confirmIt('迁移到主存储？','请先将所有可读账本导出，并关闭其他账本页面。主存储已有的账本会成为最近一次恢复前快照，本地副本仍保留。','确认迁移',true))await replaceBook(source,'迁移已核对，原副本仍保留',seen,'migrate');
+ }),
  'reload':()=>location.reload(),
  'hide':()=>{hidden=!hidden;Store.pref('hide',hidden?'yes':'no');paint();},
  'demo-in':()=>{if(demo)return actions['demo-out']();demo=example();month=demo.asOf.slice(0,7);reportMode='month';navigate('home');},
@@ -1164,10 +1219,15 @@ for(const ev of ['pointerover','pointerout','focusin','focusout'])document.addEv
 async function launch(){
  try{
    await Store.boot(()=>{if(!demo)paint();});
-   paint(true);
+   paint(true);startReminders();
+ }catch(e){storageError(e.message);}
+}
+let remindersStarted=false;
+function startReminders(){
+   if(remindersStarted)return;
+   remindersStarted=true;
    const reminder=()=>{const v=Store.getPref('reminder');if(!demo&&v&&dateTime().slice(11,16)>=v&&Store.getPref('reminded')!==now()&&!modal.open&&document.visibilityState==='visible'){Store.pref('reminded',now());toast('今天净支出 '+currency(Book.summary(rows.filter(r=>r.at.startsWith(now()))).net)+'，可以核对今天的流水了。');}};
    reminder();let lastDay=Book.today();setInterval(()=>{if(!demo&&lastDay!==Book.today()){if(month===lastDay.slice(0,7))month=Book.today().slice(0,7);lastDay=Book.today();paint();}reminder();},60000);
- }catch(e){storageError(e.message);}
 }
 launch();
 

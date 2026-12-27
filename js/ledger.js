@@ -110,6 +110,29 @@ const Book = (() => {
     return d;
   }
 
+  // Historic rows can refer to accounts or expenses deleted later. Validate their
+  // structure here and validate all live references again before applying undo.
+  function checkHistory(d) {
+    for(const batch of d.batches){
+      check(batch.count>=0,'批次笔数');
+      for(const op of batch.undo){
+        for(const r of [op.after,op.before]){
+          if(r==null)continue;
+          check(r&&r.id===op.id,'撤销编号');
+          if(op.list==='entries'){
+            check(types.includes(r.type)&&validTime(r.at)&&keyok(r.account)&&cash(r.amount)&&
+              r.amount>=(r.type==='value'?0:1),'撤销流水的类型、账户、时间和金额');
+            if(r.type==='transfer')check(keyok(r.to)&&r.to!==r.account&&cash(r.fee??0)&&(r.fee??0)>=0,'撤销转账');
+            if(r.type==='refund')check(keyok(r.ref),'撤销退款');
+          }else if(op.list==='rules'){
+            let key;try{key=JSON.parse(r.key);}catch{}
+            check(keyok(r.account)&&Array.isArray(key)&&key.length===3&&key.every(v=>txt(v,120)),'撤销规则');
+          }else check(txt(r.key,700),'撤销忽略记录');
+        }
+      }
+    }
+  }
+
   function calc(d,until='9999') {
     const balances=Object.fromEntries(d.accounts.map(a=>[a.id,!a.start||a.start<=until?a.opening:0]));
     const raw=d.entries.filter(r=>r.at<=until).sort(order);
@@ -193,6 +216,7 @@ const Book = (() => {
   function equal(a,b){
     if(a===b)return true;
     if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+    if(Array.isArray(a)!==Array.isArray(b))return false;
     const keys=Object.keys(a);
     return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));
   }
@@ -227,5 +251,5 @@ const Book = (() => {
     uncheck(d,changed);put(d.batches,null,batch.id);
     return 0;
   }
-  return {id,clone,time,today,dayShift,mdays,monthShift,validDay,validTime,cents,decimal,blank,validate,order,get,put,calc,summary,estimate,budget,external,sameBill,near,equal,uncheck,remember,rollback,lists,types,kinds};
+  return {id,clone,time,today,dayShift,mdays,monthShift,validDay,validTime,cents,decimal,blank,validate,checkHistory,order,get,put,calc,summary,estimate,budget,external,sameBill,near,equal,uncheck,remember,rollback,lists,types,kinds};
 })();
